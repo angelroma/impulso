@@ -60,6 +60,50 @@ function toolResult(outcome: ToolOutcome) {
   };
 }
 
+export interface ToolLogEntry {
+  event: 'tool_call';
+  tool: string;
+  /** The `action` of a manage_* or update_transaction call, when it looks like one. */
+  action?: string;
+  ok: boolean;
+  /** Error code and status of a failed call. */
+  code?: string;
+  status?: number;
+  ms: number;
+}
+
+/**
+ * What one tool call leaves in the logs: which tool, whether it worked and how long it took.
+ * Inputs and results are personal financial data and are never logged; neither is who called.
+ */
+export function toolLogEntry(
+  tool: string,
+  input: unknown,
+  outcome: ToolOutcome,
+  ms: number,
+): ToolLogEntry {
+  const action = (input as { action?: unknown } | null)?.action;
+  return {
+    event: 'tool_call',
+    tool,
+    // Only a short lowercase word, so free text can never reach the logs through this field.
+    ...(typeof action === 'string' && /^[a-z_]{1,20}$/.test(action)
+      ? { action }
+      : {}),
+    ok: outcome.ok,
+    ...(outcome.ok
+      ? {}
+      : { code: outcome.error.code, status: outcome.error.status }),
+    ms,
+  };
+}
+
+function logToolCall(entry: ToolLogEntry): void {
+  // A failure of the server itself is an error; one the caller caused is ordinary.
+  if (!entry.ok && (entry.status ?? 500) >= 500) console.error(entry);
+  else console.log(entry);
+}
+
 /** Builds the server for one request, bound to whoever that request is signed in as. */
 export function createFinanceServer(runTool: RunTool): McpServer {
   const props = getMcpAuthContext()?.props as AuthProps | undefined;
@@ -84,17 +128,34 @@ export function createFinanceServer(runTool: RunTool): McpServer {
         },
       },
       async (input: unknown) => {
+        const started = Date.now();
+        let outcome: ToolOutcome;
         if (!props?.userId) {
-          return toolResult({
+          outcome = {
             ok: false,
             error: {
               status: 401,
               code: 'invalid_session',
               message: 'Sign in to use Impulso.',
             },
-          });
+          };
+        } else {
+          try {
+            outcome = await runTool(props.userId, name, input);
+          } catch {
+            // The Ledger could not be reached or failed outside a tool; the call is still logged.
+            outcome = {
+              ok: false,
+              error: {
+                status: 503,
+                code: 'unavailable',
+                message: 'Impulso is temporarily unavailable. Try again.',
+              },
+            };
+          }
         }
-        return toolResult(await runTool(props.userId, name, input));
+        logToolCall(toolLogEntry(name, input, outcome, Date.now() - started));
+        return toolResult(outcome);
       },
     );
   }

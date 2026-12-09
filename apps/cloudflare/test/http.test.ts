@@ -1,7 +1,8 @@
 // The Worker over HTTP: public routes, the OAuth connection flow an MCP client goes through, and
 // tool calls with the token it ends with. Sign-in uses the local development identity.
 import { exports } from 'cloudflare:workers';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { toolLogEntry } from '../src/server.ts';
 
 const ORIGIN = 'http://localhost:8787';
 const REDIRECT = 'http://localhost:9999/callback';
@@ -223,5 +224,69 @@ describe('connecting an MCP client', () => {
     expect(JSON.stringify(invalid.result!.content)).toContain(
       'invalid_timezone',
     );
+  });
+
+  it('logs each tool call without its input or result', async () => {
+    const { client_id, verifier, back } = await connect('approve');
+    const exchanged = await fetchWorker('/oauth/token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        grant_type: 'authorization_code',
+        code: back.searchParams.get('code')!,
+        code_verifier: verifier,
+        client_id,
+        redirect_uri: REDIRECT,
+        resource: `${ORIGIN}/mcp`,
+      }),
+    });
+    const { access_token } = await exchanged.json<{ access_token: string }>();
+    const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    try {
+      await rpcResult(
+        await rpc(access_token, 'tools/call', {
+          name: 'manage_workspace',
+          arguments: {
+            action: 'create',
+            name: 'Secret workspace name',
+            currency: 'MXN',
+            timezone: 'Mars/Olympus',
+          },
+        }),
+      );
+      const entries = log.mock.calls
+        .map(([entry]) => entry as Record<string, unknown>)
+        .filter((entry) => entry?.event === 'tool_call');
+      expect(entries).toHaveLength(1);
+      expect(entries[0]).toMatchObject({
+        tool: 'manage_workspace',
+        action: 'create',
+        ok: false,
+        code: 'invalid_timezone',
+        status: 400,
+      });
+      expect(entries[0]!.ms).toEqual(expect.any(Number));
+      expect(JSON.stringify(entries)).not.toContain('Secret');
+    } finally {
+      log.mockRestore();
+    }
+  });
+});
+
+describe('the tool call log entry', () => {
+  it('records a success with its duration and nothing else', () => {
+    expect(
+      toolLogEntry('get_context', {}, { ok: true, result: '{"a":1}' }, 12),
+    ).toEqual({ event: 'tool_call', tool: 'get_context', ok: true, ms: 12 });
+  });
+
+  it('drops an action that is not a short lowercase word', () => {
+    const entry = toolLogEntry(
+      'manage_payee',
+      { action: 'Pay Hugo 500' },
+      { ok: true, result: '{}' },
+      3,
+    );
+    expect(entry).not.toHaveProperty('action');
   });
 });
