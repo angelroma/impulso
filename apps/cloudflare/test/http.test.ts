@@ -54,8 +54,11 @@ function rpc(
 }
 
 /** Goes through client registration, the approval page and the token exchange. */
-async function connect(decision: 'approve' | 'deny') {
-  const registered = await fetchWorker('/oauth/register', {
+async function connect(
+  decision: 'approve' | 'deny',
+  { register = '/oauth/register', scope = 'impulso' } = {},
+) {
+  const registered = await fetchWorker(register, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -80,7 +83,7 @@ async function connect(decision: 'approve' | 'deny') {
     code_challenge: challenge,
     code_challenge_method: 'S256',
     state: 'client-state',
-    scope: 'impulso',
+    scope,
     resource: `${ORIGIN}/mcp`,
   });
   const page = await fetchWorker(`/authorize?${query}`);
@@ -224,6 +227,33 @@ describe('connecting an MCP client', () => {
     expect(JSON.stringify(invalid.result!.content)).toContain(
       'invalid_timezone',
     );
+  });
+
+  it('serves a client that skips discovery and asks for other scopes', async () => {
+    // Muse registers at /register, exchanges at /token and asks for mcp:* scopes.
+    const { client_id, verifier, back } = await connect('approve', {
+      register: '/register',
+      scope: 'mcp:tools mcp:resources mcp:prompts',
+    });
+    const exchanged = await fetchWorker('/token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        grant_type: 'authorization_code',
+        code: back.searchParams.get('code')!,
+        code_verifier: verifier,
+        client_id,
+        redirect_uri: REDIRECT,
+      }),
+    });
+    expect(exchanged.status).toBe(200);
+    const { access_token, scope } = await exchanged.json<{
+      access_token: string;
+      scope: string;
+    }>();
+    expect(scope).toBe('impulso');
+    const listed = await rpcResult(await rpc(access_token, 'tools/list'));
+    expect(listed.result!.tools).toHaveLength(10);
   });
 
   it('logs each tool call without its input or result', async () => {

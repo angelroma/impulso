@@ -46,6 +46,12 @@ const MCP_URL = `${ISSUER}/mcp`;
 const SCOPE = 'impulso';
 const SCOPES = [SCOPE, 'offline_access'];
 const LOCAL = ['localhost', '127.0.0.1'].includes(new URL(ISSUER).hostname);
+// The MCP specification's default paths, used by clients that skip metadata discovery (Muse does).
+// The advertised endpoints stay under /oauth so connected clients keep refreshing where they do.
+const DEFAULT_PATHS: Record<string, string> = {
+  '/register': '/oauth/register',
+  '/token': '/oauth/token',
+};
 
 const authorizationServer = new OAuthAuthorizationServer<Env>({
   issuer: ISSUER,
@@ -91,6 +97,16 @@ function accessConfig(env: Env) {
   };
 }
 
+/**
+ * The scopes a signed-in person's grant carries. A client that asks only for scopes this server
+ * does not have (Muse asks for mcp:tools, mcp:resources and mcp:prompts) still gets the one scope
+ * the tools need, as RFC 6749 §3.3 allows; otherwise its token could not call anything.
+ */
+function grantedScopes(requested: readonly string[]): string[] {
+  const granted = requested.filter((scope) => SCOPES.includes(scope));
+  return granted.includes(SCOPE) ? granted : [SCOPE, ...granted];
+}
+
 /** Issues the grant for a signed-in person. Their email names their Ledger. */
 async function grant(
   env: Env,
@@ -104,7 +120,7 @@ async function grant(
       request,
       userId: email,
       metadata: {},
-      scope: request.scope.filter((scope) => SCOPES.includes(scope)),
+      scope: grantedScopes(request.scope),
       props: { userId: email, email } satisfies AuthProps,
     });
   headers.set('Location', redirectTo);
@@ -298,6 +314,12 @@ export default {
     if (pathname === '/callback')
       return signInRoute(() => callback(request, env));
     if (pathname === '/admin/import') return importRoute(request, env);
+    const canonical = DEFAULT_PATHS[pathname];
+    if (canonical) {
+      const url = new URL(request.url);
+      url.pathname = canonical;
+      return authorizationServer.fetch(new Request(url, request), env, ctx);
+    }
     // Discovery, client registration and the token endpoint.
     return authorizationServer.fetch(request, env, ctx);
   },

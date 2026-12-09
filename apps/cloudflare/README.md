@@ -185,6 +185,18 @@ ChatGPT asks for confirmation before tools that change data; that is its own set
   connector, then to add a custom connector for the remote MCP server at the server URL, using
   OAuth. Muse opens the sign-in in a separate prompt; never paste a code or token into the chat.
   Meta does not document this route, so it may not be offered on every account.
+- **If Muse insists on a client ID:** Muse skips the server's metadata and goes to the default
+  paths `/register`, `/authorize` and `/token`, which this server answers as aliases of its
+  `/oauth/*` endpoints. If its form still will not continue without a client ID, register one and
+  type the returned `client_id` (leave the secret empty):
+
+  ```powershell
+  Invoke-RestMethod -Method Post -Uri <PUBLIC_URL>/oauth/register -ContentType application/json -Body '{"client_name":"Muse","redirect_uris":["https://agent.meta.ai/api/hatch/oauth/callback"],"grant_types":["authorization_code","refresh_token"],"response_types":["code"],"token_endpoint_auth_method":"none"}'
+  ```
+
+  A registered client expires after 90 days; register again then. Muse asks for the scopes
+  `mcp:tools mcp:resources mcp:prompts`, which this server does not have; it grants `impulso`
+  instead, so the scopes need no change.
 - **Muse Code:** replace the server URL in its MCP settings file and run its MCP login command
   again.
 
@@ -196,6 +208,7 @@ ChatGPT asks for confirmation before tools that change data; that is its own set
 | "This authorization was not started in this browser"  | More than 10 minutes passed, or the code was entered in another browser. Start again.            |
 | Cloudflare says the account has no access             | The email is not in the Access policy. Add it in Zero Trust → Access → Policies.                 |
 | The client says it cannot register or find the server | Check the URL ends in `/mcp`, and that `<PUBLIC_URL>/.well-known/oauth-authorization-server` opens. |
+| "Invalid client_id"                                    | The client typed an ID this server never issued, or one older than 90 days. Register one as under Muse. |
 
 A new email address gets its own empty ledger. To share one ledger, sign in everywhere with the
 same email.
