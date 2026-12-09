@@ -153,7 +153,9 @@ category and payee names.
   the same currency.
 - **FR-010**: A user MUST be able to list transactions newest first, in pages of 25 by default
   and at most 100, filtered by date range, account, category, payee, project and kind, and
-  searched by payee, category or account name or notes.
+  searched by payee, category or account name or notes. Transactions of the same day are listed
+  most recently recorded first, the reverse of the period report, and a cursor that was not
+  returned by the service is refused.
 - **FR-011**: Every account, category, payee and project on a transaction MUST belong to the
   transaction's workspace.
 - **FR-012**: When a request id is reused and the new request's kind, amount, date, account,

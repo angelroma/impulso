@@ -860,6 +860,59 @@ Deno.test("Local Edge API verifies identity and runs the Finance service", async
       await expectError("get_summary", { workspace_id, account_id: bank.id }, "invalid_input");
     });
 
+    await test.step("Listing pages newest first, same-day rows by when they were recorded", async () => {
+      const book = await call("manage_workspace", {
+        action: "create",
+        name: "Orden",
+        currency: "MXN",
+        timezone: "America/Mexico_City",
+      });
+      const workspace_id = book.workspace.id;
+      await call("manage_account", { action: "create", workspace_id, name: "Caja" });
+      // Recorded in this order: an earlier day first, then three on the same later day.
+      for (
+        const [amount, date] of [
+          ["4", "2026-10-04"],
+          ["1", "2026-10-05"],
+          ["2", "2026-10-05"],
+          ["3", "2026-10-05"],
+        ]
+      ) {
+        await call("record_transaction", {
+          request_id: crypto.randomUUID(),
+          workspace_id,
+          kind: "expense",
+          amount,
+          date,
+        });
+      }
+      const amounts = (page: Result) =>
+        page.transactions.map((row: Result) => row.amount).join(",");
+      const firstPage = await call("list_transactions", { workspace_id, limit: 2 });
+      assert(
+        amounts(firstPage) === "3.00,2.00" &&
+          firstPage.next_cursor === `2026-10-05|${firstPage.transactions[1].id}`,
+        "Same-day transactions must list the most recently recorded first.",
+      );
+      const secondPage = await call("list_transactions", {
+        workspace_id,
+        limit: 2,
+        cursor: firstPage.next_cursor,
+      });
+      assert(
+        amounts(secondPage) === "1.00,4.00" && secondPage.next_cursor === null,
+        "The cursor must continue inside a day without skipping or repeating a transaction.",
+      );
+      await expectError("list_transactions", {
+        workspace_id,
+        cursor: `2026-10-05|${"-".repeat(36)}`,
+      }, "invalid_cursor");
+      await expectError("list_transactions", {
+        workspace_id,
+        cursor: `2026-10-05|${crypto.randomUUID()}`,
+      }, "invalid_cursor");
+    });
+
     await test.step("Signing out invalidates reuse of the same access token", async () => {
       const signedOut = await client.auth.signOut({ scope: "local" });
       assert(!signedOut.error, "Signing out the disposable account failed.");

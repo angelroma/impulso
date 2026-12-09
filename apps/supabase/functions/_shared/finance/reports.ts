@@ -1,4 +1,5 @@
 // Read-only views: transaction listing and period summaries.
+import { isUuid } from "../auth.ts";
 import type { GetSummaryInput, ListTransactionsInput } from "../finance_contracts.ts";
 import {
   compact,
@@ -15,25 +16,42 @@ import {
 const MAX_GROUPS = 100;
 const MAX_STATEMENT_ROWS = 300;
 
+const invalidCursor = () => fail(400, "invalid_cursor", "Use next_cursor exactly as returned.");
+
+/** Reads a next_cursor ("YYYY-MM-DD|transaction id"): the last row of the previous page. */
+export function parseCursor(cursor: string): { date: string; id: string } {
+  const parts = cursor.split("|");
+  const [date, id] = parts;
+  const day = new Date(`${date}T00:00:00Z`);
+  if (
+    parts.length !== 2 || !/^\d{4}-\d{2}-\d{2}$/.test(date) || !isUuid(id) ||
+    Number.isNaN(day.getTime()) || day.toISOString().slice(0, 10) !== date
+  ) throw invalidCursor();
+  return { date, id };
+}
+
 export async function listTransactions(sql: Sql, userId: string, input: ListTransactionsInput) {
   const workspace = await resolveWorkspace(sql, userId, input.workspace_id);
   const limit = input.limit ?? 25;
-  let cursor: { date: string; id: string } | null = null;
+  // Newest first; transactions of the same day go by when they were recorded, the reverse of the
+  // period report. The cursor row's creation time places the next page among same-day rows.
+  let cursorFilter = sql``;
   if (input.cursor) {
-    const [date, id] = input.cursor.split("|");
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(date ?? "") || !/^[0-9a-f-]{36}$/i.test(id ?? "")) {
-      throw fail(400, "invalid_cursor", "Use next_cursor exactly as returned.");
-    }
-    cursor = { date, id };
+    const cursor = parseCursor(input.cursor);
+    const [anchor] = await sql`
+      SELECT 1 FROM finance.transactions t
+      JOIN finance.workspaces w ON w.id = t.workspace_id AND w.owner_user_id = ${userId}
+      WHERE t.id = ${cursor.id}`;
+    if (!anchor) throw invalidCursor();
+    cursorFilter = sql`
+      AND (t.occurred_on, t.created_at, t.id) < (${cursor.date}::date,
+        (SELECT created_at FROM finance.transactions WHERE id = ${cursor.id}), ${cursor.id}::uuid)`;
   }
   const pattern = input.search
     ? `%${input.search.replace(/[\\%_]/g, (match) => `\\${match}`)}%`
     : null;
   const accountFilter = input.account_id
     ? sql`AND (t.account_id = ${input.account_id} OR t.to_account_id = ${input.account_id})`
-    : sql``;
-  const cursorFilter = cursor
-    ? sql`AND (t.occurred_on, t.id) < (${cursor.date}::date, ${cursor.id}::uuid)`
     : sql``;
   const rows = await sql<Row[]>`
     SELECT t.id, t.kind, t.amount::text AS amount, a.currency, t.occurred_on::text AS date,
@@ -61,7 +79,7 @@ export async function listTransactions(sql: Sql, userId: string, input: ListTran
       : sql``
   }
       ${cursorFilter}
-    ORDER BY t.occurred_on DESC, t.id DESC
+    ORDER BY t.occurred_on DESC, t.created_at DESC, t.id DESC
     LIMIT ${limit + 1}`;
   const page = rows.slice(0, limit).map(compact);
   const last = page[page.length - 1];
