@@ -527,7 +527,7 @@ Deno.test("Local Edge API verifies identity and runs the Finance service", async
         kind: "income",
       });
       assert(flipped.category.kind === "income", "An unused category can change kind.");
-      await call("record_transaction", {
+      const labelled = await call("record_transaction", {
         request_id: crypto.randomUUID(),
         kind: "income",
         amount: "5",
@@ -562,6 +562,21 @@ Deno.test("Local Edge API verifies identity and runs the Finance service", async
         renamed.transactions_using === 1 && archived.transactions_using === 1,
         "Renaming or archiving a category must say how many transactions use it.",
       );
+      const kept = await call("update_transaction", {
+        action: "edit",
+        transaction_id: labelled.transaction.id,
+        notes: "Edited after its category was archived",
+      });
+      assert(
+        kept.status === "updated" && kept.transaction.category === "Prueba renombrada",
+        "Editing another field must keep a category that was archived later.",
+      );
+      await expectError("record_transaction", {
+        request_id: crypto.randomUUID(),
+        kind: "income",
+        amount: "5",
+        category_id: gift.category.id,
+      }, "not_found");
       const twin = await call("manage_category", {
         action: "create",
         name: "prueba renombrada",

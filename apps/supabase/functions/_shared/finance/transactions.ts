@@ -42,13 +42,14 @@ interface LinkRequest {
 
 /**
  * Validates the account, payee, category and project for one transaction. Links that an edited
- * transaction already has may stay even if the account was archived or the project closed since.
+ * transaction already has may stay even if the account or category was archived or the project
+ * closed since.
  */
 async function resolveLinks(
   sql: Sql,
   workspaceId: string,
   request: LinkRequest,
-  current: Partial<Links> = {},
+  current: Partial<Links> & { kind?: string } = {},
 ): Promise<Links> {
   const { kind, accountId, toAccountId, payeeName, categoryId, projectId } = request;
   const account = await activeAccount(
@@ -86,7 +87,10 @@ async function resolveLinks(
   let category: string | null = null;
   if (kind !== "transfer") {
     if (categoryId) {
-      category = await activeCategory(sql, workspaceId, categoryId, kind);
+      // A category belongs to one kind, so the current one stays only while the kind does.
+      category = categoryId === current.category_id && kind === current.kind
+        ? categoryId
+        : await activeCategory(sql, workspaceId, categoryId, kind);
     } else if (categoryId === undefined && payee?.default_category_id) {
       const [fallback] = await sql<{ id: string }[]>`
         SELECT id FROM finance.categories WHERE id = ${payee.default_category_id}
