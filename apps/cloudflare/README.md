@@ -65,6 +65,98 @@ The import only works on an empty ledger, so do it before recording anything new
 4. Close the route again: `npx wrangler secret delete IMPORT_TOKEN`.
 5. Compare `get_context` balances and a `get_summary` period report with the old server.
 
+## Moving your clients to this server
+
+Every client holds its own connection, so each one has to be switched by hand. Until a client is
+switched it keeps writing to Supabase, and those entries never reach this server.
+
+The same three values apply everywhere:
+
+| Setting        | Value                                                  |
+| -------------- | ------------------------------------------------------ |
+| Server URL     | `<PUBLIC_URL>/mcp`                                     |
+| Authentication | OAuth. Leave client ID and secret empty.               |
+| Scopes         | `impulso offline_access` (only if the client asks)     |
+
+The client registers itself with the server, so there is nothing to create beforehand.
+
+In every client the steps are the same:
+
+1. **Remove the old Impulso connection** (the one whose address contains `supabase.co`). Editing
+   the address is not enough in most clients, because they keep the old sign-in.
+2. **Add a new connection** with the values above.
+3. **Sign in.** The Impulso page names the client and where it returns to; choose "Allow
+   connection". Cloudflare then asks for your email and sends a code. Type the code into that same
+   browser window within 10 minutes. Opening the email's link on another device, or finishing
+   later, ends with "This authorization was not started in this browser".
+4. **Check it.** Ask for your balances. The accounts and totals must match another client that is
+   already switched.
+
+Where to find these settings changes with each client's releases; the paths below were right in
+December 2026.
+
+### Claude
+
+- **Claude Code and this repository:** already switched in `.mcp.json`. Start a new session, open
+  `/mcp`, choose `impulso` and sign in.
+- **Claude desktop app and claude.ai:** Settings → Connectors → remove the old Impulso connector →
+  Add custom connector → paste the server URL.
+
+### ChatGPT
+
+Custom MCP servers need Developer mode, which is limited to paid plans.
+
+1. Settings → Apps (called Connectors in some versions) → Advanced settings → turn on
+   Developer mode.
+2. In the same place, delete the old Impulso app.
+3. Create app → name it Impulso → paste the server URL → Authentication: OAuth → create.
+4. ChatGPT opens the sign-in. Afterwards, enable the app in a chat from the tools menu.
+
+ChatGPT asks for confirmation before tools that change data; that is its own setting, per app.
+
+### Gemini
+
+- **Gemini app (web):** Settings → Connected apps → add a custom app → paste the server URL, then
+  sign in. Set it up on the web; it then also works in the mobile app. Google limits custom apps
+  by region and account type, so the option may be missing.
+- **Gemini CLI:** in `~/.gemini/settings.json` (or `.gemini/settings.json` in a project):
+
+  ```json
+  {
+    "mcpServers": {
+      "impulso": {
+        "httpUrl": "<PUBLIC_URL>/mcp",
+        "oauth": { "enabled": true, "scopes": ["impulso", "offline_access"] }
+      }
+    }
+  }
+  ```
+
+  Then run `/mcp auth impulso` inside the CLI. Its tokens are kept in
+  `~/.gemini/mcp-oauth-tokens.json`; delete the old `impulso` entry there if sign-in keeps going
+  to Supabase.
+
+### Muse (Meta)
+
+- **Muse app:** there is no form for adding a server. Ask Muse in a chat to remove the old Impulso
+  connector, then to add a custom connector for the remote MCP server at the server URL, using
+  OAuth. Muse opens the sign-in in a separate prompt; never paste a code or token into the chat.
+  Meta does not document this route, so it may not be offered on every account.
+- **Muse Code:** replace the server URL in its MCP settings file and run its MCP login command
+  again.
+
+### If sign-in fails
+
+| What you see                                          | Cause and fix                                                                                   |
+| ----------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| A page on `supabase.co` or another old address        | The client still has the old connection. Remove it and add the new one.                          |
+| "This authorization was not started in this browser"  | More than 10 minutes passed, or the code was entered in another browser. Start again.            |
+| Cloudflare says the account has no access             | The email is not in the Access policy. Add it in Zero Trust → Access → Policies.                 |
+| The client says it cannot register or find the server | Check the URL ends in `/mcp`, and that `<PUBLIC_URL>/.well-known/oauth-authorization-server` opens. |
+
+A new email address gets its own empty ledger. To share one ledger, sign in everywhere with the
+same email.
+
 ## Differences from the Supabase version
 
 - Amounts in replies always have two decimals (`"0.00"`, where the old server sometimes
