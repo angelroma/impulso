@@ -2,6 +2,7 @@
 // Only one tool call runs inside it at a time and each call is one transaction, so a failed tool
 // leaves nothing behind and two calls can never interleave.
 import { DurableObject } from 'cloudflare:workers';
+import { BACKUP_DELAY_MS, exportSnapshot, saveBackup } from './backup.ts';
 import { FINANCE_TOOLS, type FinanceToolName } from './contracts.ts';
 import { Db, type Row } from './db.ts';
 import {
@@ -48,6 +49,14 @@ export function isFinanceTool(name: string): name is FinanceToolName {
   return Object.hasOwn(FINANCE_TOOLS, name);
 }
 
+/** Tools that never write; every other tool makes the ledger due for a backup. */
+const READ_ONLY: ReadonlySet<string> = new Set([
+  'get_context',
+  'list_transactions',
+  'get_summary',
+]);
+const LAST_BACKUP = 'backup:last_at';
+
 export class Ledger extends DurableObject<Env> {
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -55,7 +64,40 @@ export class Ledger extends DurableObject<Env> {
   }
 
   /** Validates and runs one Finance tool. */
-  run(name: string, rawInput: unknown): ToolOutcome {
+  async run(name: string, rawInput: unknown): Promise<ToolOutcome> {
+    const outcome = this.runTool(name, rawInput);
+    if (outcome.ok) await this.scheduleBackup(!READ_ONLY.has(name));
+    return outcome;
+  }
+
+  /**
+   * Sets the alarm that writes the backup, unless one is already waiting. A ledger that has never
+   * been backed up is scheduled on any use, so existing data is covered without waiting for a
+   * change.
+   */
+  private async scheduleBackup(changed: boolean): Promise<void> {
+    if (!this.env.BACKUPS) return;
+    if (!changed && (await this.ctx.storage.get(LAST_BACKUP)) !== undefined)
+      return;
+    if ((await this.ctx.storage.getAlarm()) !== null) return;
+    await this.ctx.storage.setAlarm(Date.now() + BACKUP_DELAY_MS);
+  }
+
+  /** Writes today's backup. A failure throws, and the runtime retries the alarm. */
+  override async alarm(): Promise<void> {
+    if (!this.env.BACKUPS) return;
+    const snapshot = this.ctx.storage.transactionSync(() =>
+      exportSnapshot(new Db(this.ctx.storage.sql)),
+    );
+    // Nothing to protect yet, and an empty file must never replace a real one.
+    if (snapshot.workspaces.length === 0) return;
+    const at = new Date();
+    const ledger = this.ctx.id.name ?? this.ctx.id.toString();
+    await saveBackup(this.env.BACKUPS, ledger, snapshot, at);
+    await this.ctx.storage.put(LAST_BACKUP, at.toISOString());
+  }
+
+  private runTool(name: string, rawInput: unknown): ToolOutcome {
     try {
       if (!isFinanceTool(name))
         throw new ApiError(404, 'not_found', 'That tool does not exist.');
@@ -78,12 +120,19 @@ export class Ledger extends DurableObject<Env> {
     }
   }
 
-  /** One-time load of a snapshot from the previous database; refuses a ledger that has data. */
-  importSnapshot(snapshot: unknown): ToolOutcome {
+  /**
+   * Loads a snapshot: the one-time migration into an empty ledger, or with `replace` the restore
+   * of a backup over whatever the ledger holds.
+   */
+  async importSnapshot(
+    snapshot: unknown,
+    options: { replace?: boolean } = {},
+  ): Promise<ToolOutcome> {
     try {
       const counts = this.ctx.storage.transactionSync(() =>
-        importSnapshot(new Db(this.ctx.storage.sql), snapshot),
+        importSnapshot(new Db(this.ctx.storage.sql), snapshot, options),
       );
+      await this.scheduleBackup(true);
       return { ok: true, result: JSON.stringify(counts) };
     } catch (error) {
       return { ok: false, error: errorBody(translateDatabaseError(error)) };

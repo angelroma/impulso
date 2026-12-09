@@ -27,6 +27,8 @@ export { Ledger } from './ledger.ts';
 export interface Env {
   LEDGER: DurableObjectNamespace<Ledger>;
   OAUTH_KV: KVNamespace;
+  /** Daily snapshots of each ledger; without the binding no backups are written. */
+  BACKUPS?: R2Bucket;
   /** This Worker's public origin, for example https://impulso.example.workers.dev */
   PUBLIC_URL: string;
   ACCESS_TEAM_DOMAIN?: string;
@@ -249,7 +251,7 @@ async function importRoute(request: Request, env: Env): Promise<Response> {
     /^Bearer (.+)$/.exec(request.headers.get('authorization') ?? '')?.[1] ?? '';
   if (!(await sameSecret(given, env.IMPORT_TOKEN)))
     return new Response(null, { status: 401 });
-  let body: { email?: unknown; snapshot?: unknown };
+  let body: { email?: unknown; snapshot?: unknown; replace?: unknown };
   try {
     body = await request.json();
   } catch {
@@ -262,8 +264,10 @@ async function importRoute(request: Request, env: Env): Promise<Response> {
     );
   }
   const email = body.email.trim().toLowerCase();
+  // replace: true restores a backup over the ledger's current contents.
   const outcome = await env.LEDGER.getByName(email).importSnapshot(
     body.snapshot,
+    { replace: body.replace === true },
   );
   return outcome.ok
     ? Response.json({ imported: JSON.parse(outcome.result), ledger: email })

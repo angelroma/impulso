@@ -9,6 +9,7 @@ One Worker that is both the MCP server and its OAuth authorization server.
   Cloudflare Access, which signs the person in and applies the Access policy. The verified email
   names the person's ledger.
 - **Tokens:** clients, grants and tokens live in the `OAUTH_KV` namespace (Workers OAuth Provider).
+- **Backups:** each ledger writes a daily snapshot to the `impulso-backups` R2 bucket.
 
 ## Local development
 
@@ -25,6 +26,7 @@ That shortcut only works when `PUBLIC_URL` is a localhost address.
 
 1. **KV namespace.** `npx wrangler kv namespace create OAUTH_KV`, then put the id in
    `wrangler.jsonc`.
+   Also create the backup bucket: `npx wrangler r2 bucket create impulso-backups`.
 2. **Public URL.** Set `PUBLIC_URL` in `wrangler.jsonc` to the Worker's origin, for example
    `https://impulso.<subdomain>.workers.dev`.
 3. **Access application.** In Zero Trust, create a **SaaS application** with **OIDC**:
@@ -64,6 +66,47 @@ The import only works on an empty ledger, so do it before recording anything new
    The reply lists how many rows of each kind were imported.
 4. Close the route again: `npx wrangler secret delete IMPORT_TOKEN`.
 5. Compare `get_context` balances and a `get_summary` period report with the old server.
+
+## Backups
+
+Each ledger copies itself to the private R2 bucket `impulso-backups`.
+
+- **When:** five minutes after a change; changes made in that time go into the same backup. A
+  ledger that has never been backed up is also scheduled the first time it is used.
+- **What:** one JSON file per ledger per UTC day, `ledgers/<email, URL-encoded>/<YYYY-MM-DD>.json`.
+  A later backup on the same day replaces the file. Days without changes write nothing.
+- **How long:** the newest 90 files of each ledger are kept, so a ledger that stops changing keeps
+  its last backups for good.
+- **Format:** the same snapshot the import reads, including deleted transactions.
+
+The files hold financial data in plain text. Keep the bucket private.
+
+The Durable Object also has Cloudflare's own point-in-time recovery for the last 30 days; the
+bucket is the copy that survives losing the object or the Worker.
+
+### Restoring a backup
+
+Restoring replaces everything in the ledger with the file's contents. Anything recorded after
+that backup is lost, so download today's file first if the ledger still works.
+
+1. Find the file in the dashboard under R2 → `impulso-backups`, then download it:
+   ```sh
+   npx wrangler r2 object get "impulso-backups/ledgers/you%40example.com/2026-12-09.json" \
+     --remote --file backups/cloudflare/restore.json
+   ```
+2. Open the import route with a long random secret: `npx wrangler secret put IMPORT_TOKEN`.
+3. Send the file with `replace` set:
+   ```sh
+   node -e "const fs=require('fs');process.stdout.write(JSON.stringify({email:process.argv[1],replace:true,snapshot:JSON.parse(fs.readFileSync(process.argv[2],'utf8'))}))" \
+     you@example.com backups/cloudflare/restore.json > backups/cloudflare/import-body.json
+   curl -X POST <PUBLIC_URL>/admin/import \
+     -H "Authorization: Bearer <IMPORT_TOKEN>" -H "Content-Type: application/json" \
+     --data-binary @backups/cloudflare/import-body.json
+   ```
+   A file that fails to load changes nothing. Without `replace` the route refuses a ledger that
+   already has data.
+4. Close the route: `npx wrangler secret delete IMPORT_TOKEN`.
+5. Check the balances with `get_context`.
 
 ## Moving your clients to this server
 

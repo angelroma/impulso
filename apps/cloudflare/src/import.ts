@@ -98,8 +98,16 @@ const iso = (value: string) => new Date(value).toISOString();
 const isoOrNull = (value: string | null) =>
   value === null ? null : iso(value);
 
-/** Loads a snapshot into an empty ledger and returns how many rows of each kind it wrote. */
-export function importSnapshot(db: Db, raw: unknown): Record<string, number> {
+/**
+ * Loads a snapshot and returns how many rows of each kind it wrote. The ledger must be empty,
+ * unless `replace` is set: then everything in it is deleted first, to restore a backup. Run it
+ * inside one transaction, so a snapshot that fails to load leaves the ledger as it was.
+ */
+export function importSnapshot(
+  db: Db,
+  raw: unknown,
+  options: { replace?: boolean } = {},
+): Record<string, number> {
   const parsed = snapshotSchema.safeParse(raw);
   if (!parsed.success) {
     const issue = parsed.error.issues[0];
@@ -110,7 +118,16 @@ export function importSnapshot(db: Db, raw: unknown): Record<string, number> {
     );
   }
   const snapshot = parsed.data;
-  if (db.first(q`SELECT 1 FROM workspaces LIMIT 1`)) {
+  if (options.replace) {
+    // Children before the rows they point at.
+    db.run(q`DELETE FROM transactions`);
+    db.run(q`DELETE FROM projects`);
+    db.run(q`DELETE FROM payees`);
+    db.run(q`DELETE FROM categories WHERE parent_id IS NOT NULL`);
+    db.run(q`DELETE FROM categories`);
+    db.run(q`DELETE FROM accounts`);
+    db.run(q`DELETE FROM workspaces`);
+  } else if (db.first(q`SELECT 1 FROM workspaces LIMIT 1`)) {
     throw new ApiError(
       409,
       'ledger_not_empty',

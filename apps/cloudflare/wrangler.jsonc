@@ -16,6 +16,8 @@
   "kv_namespaces": [
     { "binding": "OAUTH_KV", "id": "7ec091fb1c7d498b9c3617e2c04d436d" },
   ],
+  // One JSON snapshot per ledger per day. Create with `wrangler r2 bucket create impulso-backups`.
+  "r2_buckets": [{ "binding": "BACKUPS", "bucket_name": "impulso-backups" }],
   "vars": {
     // Replace with the deployed origin; .dev.vars overrides it for local runs.
     "PUBLIC_URL": "https://impulso.muddy-mountain-e232.workers.dev",
