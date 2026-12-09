@@ -1,41 +1,24 @@
 -- Declarative definition: apps/supabase/schemas/finance/tables/accounts.sql.
+-- Accounts can be renamed and moved to another workspace together with their transactions.
 
 CREATE TABLE finance.accounts (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-    workspace_id uuid NOT NULL REFERENCES core.workspaces(id) ON DELETE RESTRICT,
+    workspace_id uuid NOT NULL REFERENCES finance.workspaces(id) ON DELETE RESTRICT,
+    name text NOT NULL CHECK (char_length(btrim(name)) BETWEEN 1 AND 100),
+    type text NOT NULL DEFAULT 'checking' REFERENCES finance.account_types(code) ON DELETE RESTRICT,
+    currency text NOT NULL REFERENCES finance.currencies(code) ON DELETE RESTRICT,
+    opening_balance numeric(14,2) NOT NULL DEFAULT 0,
+    is_default boolean NOT NULL DEFAULT false,
+    archived_at timestamptz,
     created_at timestamptz NOT NULL DEFAULT now(),
     updated_at timestamptz NOT NULL DEFAULT now(),
-    created_by_user_id uuid REFERENCES auth.users(id) ON DELETE SET NULL,
-    updated_by_user_id uuid REFERENCES auth.users(id) ON DELETE SET NULL,
-    version integer NOT NULL DEFAULT 1 CHECK (version > 0),
-    archived_at timestamptz,
-    archived_by_user_id uuid REFERENCES auth.users(id) ON DELETE SET NULL,
-    CHECK (archived_at IS NOT NULL OR archived_by_user_id IS NULL),
     UNIQUE (workspace_id, id),
-    book_id uuid NOT NULL,
-    currency text NOT NULL,
-    name text NOT NULL,
-    person_id uuid,
-    account_kind text NOT NULL DEFAULT 'unknown' CHECK (account_kind IN ('unknown', 'cash', 'bank', 'investment', 'credit_card', 'loan')),
-    opening_balance_on date CHECK (opening_balance_on BETWEEN DATE '0001-01-01' AND DATE '9999-12-31'),
-    opening_balance numeric(20,4) NOT NULL CHECK (opening_balance > '-Infinity'::numeric AND opening_balance < 'Infinity'::numeric),
-    FOREIGN KEY (workspace_id, book_id, currency) REFERENCES finance.books(workspace_id, id, currency) ON DELETE RESTRICT,
-    FOREIGN KEY (workspace_id, person_id) REFERENCES core.people(workspace_id, id) ON DELETE RESTRICT,
-    UNIQUE (workspace_id, book_id, id, currency),
-    CHECK (char_length(btrim(name)) > 0 AND char_length(name) <= 200)
+    CHECK (NOT (is_default AND archived_at IS NOT NULL))
 );
 
-CREATE INDEX accounts_created_by_user_idx ON finance.accounts (created_by_user_id);
+CREATE UNIQUE INDEX accounts_one_default_idx ON finance.accounts (workspace_id) WHERE is_default;
 
-CREATE INDEX accounts_updated_by_user_idx ON finance.accounts (updated_by_user_id);
-
-CREATE INDEX accounts_archived_by_user_idx ON finance.accounts (archived_by_user_id);
-
-CREATE INDEX accounts_book_currency_fk_idx ON finance.accounts (workspace_id, book_id, currency);
-
-CREATE INDEX accounts_book_created_at_idx ON finance.accounts (workspace_id, book_id, created_at, id);
-
-CREATE INDEX accounts_person_fk_idx ON finance.accounts (workspace_id, person_id);
+CREATE UNIQUE INDEX accounts_active_name_idx ON finance.accounts (workspace_id, lower(name)) WHERE archived_at IS NULL;
 
 ALTER TABLE finance.accounts ENABLE ROW LEVEL SECURITY;
 

@@ -3,8 +3,8 @@ command = "npx"
 args = [ "nx", "mcp", "--minimal" ]
 
 [mcp_servers.impulso]
-url = "https://txoorpmblpvqveeudafv.supabase.co/functions/v1/impulso-api/mcp"
-scopes = ["openid", "email", "profile", "offline_access"]
+url = "https://impulso.muddy-mountain-e232.workers.dev/mcp"
+scopes = ["impulso", "offline_access"]
 
 [features]
 multi_agent = true

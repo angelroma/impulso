@@ -1,0 +1,4 @@
+# Copy to .dev.vars for `wrangler dev`. Never commit .dev.vars.
+PUBLIC_URL=http://localhost:8790
+# Local sign-in without Cloudflare Access; ignored unless PUBLIC_URL is a localhost address.
+DEV_USER_EMAIL=dev@impulso.test

@@ -1,0 +1,51 @@
+{
+  "name": "cloudflare",
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "projectType": "application",
+  "sourceRoot": "apps/cloudflare/src",
+  "tags": ["scope:backend", "platform:cloudflare"],
+  "targets": {
+    "types": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": {
+        "command": "npx wrangler types",
+        "cwd": "apps/cloudflare"
+      }
+    },
+    "typecheck": {
+      "executor": "nx:run-commands",
+      "cache": true,
+      "options": {
+        "command": "npx tsc -p tsconfig.json",
+        "cwd": "apps/cloudflare"
+      },
+      "dependsOn": ["types"]
+    },
+    "test": {
+      "executor": "nx:run-commands",
+      "cache": true,
+      "options": {
+        "command": "npx vitest run",
+        "cwd": "apps/cloudflare"
+      },
+      "dependsOn": ["types"]
+    },
+    "serve": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": {
+        "command": "npx wrangler dev",
+        "cwd": "apps/cloudflare"
+      }
+    },
+    "deploy": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": {
+        "command": "npx wrangler deploy",
+        "cwd": "apps/cloudflare"
+      }
+    }
+  }
+}

@@ -2,10 +2,14 @@
   "mcpServers": {
     "impulso": {
       "type": "http",
-      "url": "https://txoorpmblpvqveeudafv.supabase.co/functions/v1/impulso-api/mcp",
+      "url": "https://impulso.muddy-mountain-e232.workers.dev/mcp",
       "oauth": {
-        "scopes": "openid email profile offline_access"
+        "scopes": "impulso offline_access"
       }
+    },
+    "supabase-impulso": {
+      "type": "http",
+      "url": "https://mcp.supabase.com/mcp?project_ref=txoorpmblpvqveeudafv"
     }
   }
 }
