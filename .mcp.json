@@ -6,6 +6,10 @@
       "oauth": {
         "scopes": "openid email profile offline_access"
       }
+    },
+    "supabase-impulso": {
+      "type": "http",
+      "url": "https://mcp.supabase.com/mcp?project_ref=txoorpmblpvqveeudafv"
     }
   }
 }
