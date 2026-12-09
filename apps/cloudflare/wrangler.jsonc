@@ -1,0 +1,25 @@
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "impulso",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  // global_fetch_strictly_public: the OAuth server fetches client-supplied metadata URLs.
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  "upload_source_maps": true,
+  "observability": { "enabled": true },
+  "dev": { "port": 8790 },
+  "durable_objects": {
+    "bindings": [{ "name": "LEDGER", "class_name": "Ledger" }],
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Ledger"] }],
+  // OAuth clients, grants and tokens. Replace the id after `wrangler kv namespace create OAUTH_KV`.
+  "kv_namespaces": [
+    { "binding": "OAUTH_KV", "id": "7ec091fb1c7d498b9c3617e2c04d436d" },
+  ],
+  "vars": {
+    // Replace with the deployed origin; .dev.vars overrides it for local runs.
+    "PUBLIC_URL": "https://impulso.muddy-mountain-e232.workers.dev",
+  },
+  // Secrets, set with `wrangler secret put`:
+  //   ACCESS_TEAM_DOMAIN, ACCESS_CLIENT_ID, ACCESS_CLIENT_SECRET
+}
